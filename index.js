@@ -41,9 +41,9 @@ const inFlight = new Map()
 
 /** Prompt guidance shared by every agent that can call the tool. */
 const PROMPT_TEXT = 'To cite another session or a subagent conversation in your reply, '
-  + 'call reference_session with the exact session_id when you have one (from the user '
-  + 'or list_agents), then paste the returned Markdown link exactly as given. '
-  + 'If you do not have an id, ask the user or try a query-only listing; a query may '
+  + 'call reference_session with an exact session_id when you have one, or with a '
+  + 'subagent name from list_agents, then paste the returned Markdown link exactly as given. '
+  + 'If you do not have an id or name, ask the user or try a query-only listing; a query may '
   + 'time out in profiles with many sessions. Use it when the user asks you to cite, '
   + 'quote, or point to another conversation, or when your answer depends on one; '
   + 'do not cite the current session. The link destination is a dsh-session: URI, and '
@@ -61,7 +61,11 @@ const PARAMETERS = {
     },
     session_id: {
       type: 'string',
-      description: 'Exact session id, when known. This is the fast path and takes precedence over query.',
+      description: 'Exact session id, when known. This is the fast path and takes precedence over subagent and query.',
+    },
+    subagent: {
+      type: 'string',
+      description: 'Subagent name from list_agents, for example reviewer/checker. Resolves inside your subagent tree and is fast.',
     },
     limit: {
       type: 'integer',
@@ -93,7 +97,7 @@ export function apply(ctx) {
 
   ctx.tools.register({
     name: 'reference_session',
-    description: 'Return a Markdown session reference for your reply. Prefer an exact session_id; a title query lists candidates and may be slow in large profiles.',
+    description: 'Return a Markdown session reference for your reply. Prefer an exact session_id or a subagent name from list_agents; a title query lists candidates and may be slow in large profiles.',
     parameters: PARAMETERS,
     output: TEXT_OUTPUT,
     isConcurrencySafe: () => true,
@@ -138,6 +142,11 @@ async function executeReference(ctx, args, exec) {
     return `${formatSessionReference(candidate)}\n`
   }
 
+  if (input.subagent !== undefined) {
+    const candidate = await resolveSubagent(ctx, agent, input.subagent, signal)
+    return `${formatSessionReference(candidate)}\n`
+  }
+
   const candidates = await lookupCandidates(resolver, agent, input.query, input.limit, signal)
   if (candidates.length === 0) {
     return input.query === '' ? 'No other sessions are available.\n' : 'No matching sessions.\n'
@@ -171,7 +180,7 @@ async function resolveExact(ctx, agent, sessionId, signal) {
     records = await query.listSessions(combined)
   } catch (error) {
     if (deadline.aborted && !signal.aborted) {
-      throw new Error(`Session lookup did not finish within ${LOOKUP_DEADLINE_MS / 1000}s. Try again, or use session search to confirm the id.`)
+      throw new Error(`Session lookup did not finish within ${LOOKUP_DEADLINE_MS / 1000}s. Use a session_id or a subagent name from list_agents, or ask the user for the session link.`)
     }
     throw error
   }
@@ -213,6 +222,54 @@ function titleOf(snapshot) {
 }
 
 /**
+ * Resolve a subagent name from the same tree catalog `list_agents` uses.
+ * The catalog already carries the child session id, so no all-session label
+ * scan is needed.
+ * @param ctx - Host plugin context.
+ * @param agent - requesting agent.
+ * @param name - subagent name or session id from list_agents.
+ * @param signal - caller cancellation.
+ * @returns the referenced candidate.
+ */
+async function resolveSubagent(ctx, agent, name, signal) {
+  const subagents = ctx.get('subagents')
+  if (subagents === undefined) {
+    throw new Error('Subagent lookup is unavailable in this profile')
+  }
+  const deadline = AbortSignal.timeout(LOOKUP_DEADLINE_MS)
+  const combined = AbortSignal.any([signal, deadline])
+  let entries
+  try {
+    const root = subagents.rootOf(agent)
+    entries = await subagents.listDescendants(root.id, combined)
+  } catch (error) {
+    if (deadline.aborted && !signal.aborted) {
+      throw new Error(`Subagent lookup did not finish within ${LOOKUP_DEADLINE_MS / 1000}s. Use list_agents and retry, or pass an exact session_id.`)
+    }
+    throw error
+  }
+  const entry = entries.find(item => item.kind === 'child' && (item.path === name || item.id === name))
+  if (entry === undefined) {
+    throw new Error(`No subagent named "${name}" is reachable from this agent. Use list_agents to see exact names.`)
+  }
+  if (entry.id === agent.id) {
+    throw new Error('The current session cannot be referenced from itself')
+  }
+  const cached = findCachedCandidate(agent.id, entry.id)
+  if (cached !== undefined) return cached
+  const exact = await resolveExact(ctx, agent, entry.id, signal)
+  if (exact !== null && exact !== undefined) return exact
+  const label = entry.label ?? entry.path ?? name
+  return {
+    sessionId: entry.id,
+    label,
+    displayTitle: label,
+    sameWorkspace: false,
+    createdAt: 0,
+  }
+}
+
+/**
  * Resolve one discovery page with a cooperative deadline, short cache, and
  * in-flight sharing. The host resolver labels every listed session, so a
  * profile with many large live sessions can take seconds; a reference lookup
@@ -240,7 +297,7 @@ async function lookupCandidates(resolver, agent, query, limit, signal) {
       return items
     } catch (error) {
       if (deadline.aborted && !signal.aborted) {
-        throw new Error(`Session lookup did not finish within ${LOOKUP_DEADLINE_MS / 1000}s. Call reference_session with a session_id you already have, ask the user for the session link, or use list_agents for a subagent name.`)
+        throw new Error(`Session lookup did not finish within ${LOOKUP_DEADLINE_MS / 1000}s. Call reference_session with a session_id or a subagent name from list_agents, or ask the user for the session link.`)
       }
       throw error
     }
@@ -322,14 +379,17 @@ function readArguments(args) {
   if (args === null || typeof args !== 'object' || Array.isArray(args)) {
     throw new Error('reference_session expects an object argument')
   }
-  const allowed = new Set(['query', 'session_id', 'sessionId', 'limit'])
+  const allowed = new Set(['query', 'session_id', 'sessionId', 'subagent', 'limit'])
   const unknown = Object.keys(args).filter(key => !allowed.has(key))
   if (unknown.length > 0) {
-    throw new Error(`reference_session does not accept ${unknown.join(', ')}; use query, session_id, or limit`)
+    throw new Error(`reference_session does not accept ${unknown.join(', ')}; use session_id, subagent, query, or limit`)
   }
-  const { query, session_id: sessionIdSnake, sessionId, limit } = args
+  const { query, session_id: sessionIdSnake, sessionId, subagent, limit } = args
   if (query !== undefined && typeof query !== 'string') {
     throw new Error('reference_session query must be a string')
+  }
+  if (subagent !== undefined && (typeof subagent !== 'string' || subagent.trim() === '')) {
+    throw new Error('reference_session subagent must be a non-empty string')
   }
   if (sessionIdSnake !== undefined && typeof sessionIdSnake !== 'string') {
     throw new Error('reference_session session_id must be a string')
@@ -350,6 +410,7 @@ function readArguments(args) {
   return {
     query: query?.trim() ?? '',
     sessionId: rawId?.trim(),
+    subagent: subagent?.trim(),
     limit: limit ?? DEFAULT_LIMIT,
   }
 }

@@ -11,32 +11,42 @@ clickable to open the cited session.
 The plugin never rewrites the session log and never replaces a built-in Chat slot. It
 adds one Host tool plus one small Client module:
 
-- **Host**: the `reference_session` tool lists candidate sessions through
-  `ctx.sessionReferenceResolver` and returns paste-ready Markdown links in the
-  canonical `dsh-session:` URI form. A short system-prompt section tells agents how to
-  use it.
+- **Host**: the `reference_session` tool resolves an exact session id, a
+  `list_agents` subagent name, or a title query, and returns paste-ready Markdown
+  links in the canonical `dsh-session:` URI form. A short system-prompt section
+  tells agents how to use it.
 - **Client**: a stylesheet turns `a[href^="dsh-session:"]` inside rendered Markdown
   into the host's session-chip appearance, and one delegated click listener calls
   `uiWorkspace.openSession(sessionId)`.
 
 ## Use
 
-Ask the agent to reference a session, or let it decide. The fast path is to call
-the tool with an exact id you already have (for example from the user or
-`list_agents`):
+Ask the agent to reference a session, or let it decide. The fast paths are:
+
+- an exact id you already have (for example from the user):
 
 ```json
 { "session_id": "01J..." }
 ```
 
-A convenience query lists matching titles, ids, and working directories:
+- a subagent name from `list_agents`:
+
+```json
+{ "subagent": "silhouette-mod" }
+```
+
+`list_agents` exposes names, not session ids. The plugin resolves the name
+through the same subagent catalog `list_agents` reads, then labels that one
+session. A convenience query lists matching titles, ids, and working
+directories:
 
 ```json
 { "query": "release notes" }
 ```
 
 The query path labels every listed session, so it is bounded by an 8-second
-deadline in large profiles; the exact-id path resolves one session only.
+deadline in large profiles; the exact-id and subagent paths resolve one
+session only.
 
 The tool returns links such as:
 

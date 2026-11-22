@@ -23,7 +23,7 @@ const candidates = [
 
 let agentSequence = 0
 
-function harness({ found = candidates, error, fast = false } = {}) {
+function harness({ found = candidates, error, fast = false, subagents = [] } = {}) {
   agentSequence += 1
   const agent = {
     id: `current-session-${agentSequence}`,
@@ -61,6 +61,12 @@ function harness({ found = candidates, error, fast = false } = {}) {
         }
       }
       if (name === 'sessions') return { get: () => undefined }
+      if (name === 'subagents') {
+        return {
+          rootOf: () => ({ id: 'root-session' }),
+          async listDescendants() { return subagents },
+        }
+      }
       if (name === 'sessionProjectionCache') {
         return {
           cachedSnapshot(header) {
@@ -129,6 +135,33 @@ test('answers an exact id from one label projection without the resolver', async
   const { tool, exec, calls } = harness({ fast: true })
   const text = await tool.execute({ session_id: 'child-session' }, exec({ session_id: 'child-session' }))
   assert.match(text, /^\[Fix the login flow\]/)
+  assert.equal(calls(), 0)
+})
+
+test('resolves a subagent name from the list_agents catalog without the resolver', async () => {
+  const { tool, exec, calls } = harness({
+    fast: true,
+    subagents: [{
+      kind: 'child',
+      id: 'child-session',
+      path: 'silhouette-mod',
+      label: 'Standalone silhouette mod',
+      mode: 'continuable',
+      activity: 'inactive',
+      hasChildren: false,
+    }],
+  })
+  const text = await tool.execute({ subagent: 'silhouette-mod' }, exec({ subagent: 'silhouette-mod' }))
+  assert.match(text, /^\[.+\]\(dsh-session:/)
+  assert.equal(calls(), 0)
+})
+
+test('rejects an unknown subagent name', async () => {
+  const { tool, exec, calls } = harness({ fast: true })
+  await assert.rejects(
+    tool.execute({ subagent: 'missing-agent' }, exec({ subagent: 'missing-agent' })),
+    /No subagent named "missing-agent"/,
+  )
   assert.equal(calls(), 0)
 })
 
