@@ -21,8 +21,9 @@ adds one Host tool plus one small Client module:
 
 ## Use
 
-Ask the agent to reference a session, or let it decide. The fast path is to find
-the session with session search, then call the tool with its exact id:
+Ask the agent to reference a session, or let it decide. The fast path is to call
+the tool with an exact id you already have (for example from the user or
+`list_agents`):
 
 ```json
 { "session_id": "01J..." }

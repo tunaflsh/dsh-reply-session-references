@@ -41,14 +41,14 @@ const inFlight = new Map()
 
 /** Prompt guidance shared by every agent that can call the tool. */
 const PROMPT_TEXT = 'To cite another session or a subagent conversation in your reply, '
-  + 'find it with the available session-search tool first, then call reference_session '
-  + 'with its exact session_id and paste the returned Markdown link exactly as given. '
-  + 'Use it when the user asks you to cite, quote, or point to another conversation, '
-  + 'or when your answer depends on one; do not cite the current session. '
-  + 'A query-only listing is a convenience and may time out in profiles with many sessions. '
-  + 'The link destination is a dsh-session: URI, and the Chat view renders it as a '
-  + 'clickable session chip. Do not invent session URIs, wrap the link in backticks, '
-  + 'or add a leading "@".'
+  + 'call reference_session with the exact session_id when you have one (from the user '
+  + 'or list_agents), then paste the returned Markdown link exactly as given. '
+  + 'If you do not have an id, ask the user or try a query-only listing; a query may '
+  + 'time out in profiles with many sessions. Use it when the user asks you to cite, '
+  + 'quote, or point to another conversation, or when your answer depends on one; '
+  + 'do not cite the current session. The link destination is a dsh-session: URI, and '
+  + 'the Chat view renders it as a clickable session chip. Do not invent session URIs, '
+  + 'wrap the link in backticks, or add a leading "@".'
 
 /** Model-facing input contract. */
 const PARAMETERS = {
@@ -57,11 +57,11 @@ const PARAMETERS = {
   properties: {
     query: {
       type: 'string',
-      description: 'Optional convenience filter by title, id, or working directory. May be slow in profiles with many sessions; prefer session_id from session search.',
+      description: 'Optional convenience filter by title, id, or working directory. May be slow in profiles with many sessions; prefer an exact session_id.',
     },
     session_id: {
       type: 'string',
-      description: 'Exact session id from session search. This is the fast path and takes precedence over query.',
+      description: 'Exact session id, when known. This is the fast path and takes precedence over query.',
     },
     limit: {
       type: 'integer',
@@ -93,7 +93,7 @@ export function apply(ctx) {
 
   ctx.tools.register({
     name: 'reference_session',
-    description: 'Return a Markdown session reference for your reply. Prefer session_id from session search; a title query lists candidates and may be slow in large profiles.',
+    description: 'Return a Markdown session reference for your reply. Prefer an exact session_id; a title query lists candidates and may be slow in large profiles.',
     parameters: PARAMETERS,
     output: TEXT_OUTPUT,
     isConcurrencySafe: () => true,
@@ -240,7 +240,7 @@ async function lookupCandidates(resolver, agent, query, limit, signal) {
       return items
     } catch (error) {
       if (deadline.aborted && !signal.aborted) {
-        throw new Error(`Session lookup did not finish within ${LOOKUP_DEADLINE_MS / 1000}s. Use the session-search tool to find the exact session id, then call reference_session with session_id.`)
+        throw new Error(`Session lookup did not finish within ${LOOKUP_DEADLINE_MS / 1000}s. Call reference_session with a session_id you already have, ask the user for the session link, or use list_agents for a subagent name.`)
       }
       throw error
     }
