@@ -3,8 +3,6 @@ import test from 'node:test'
 
 import { apply } from '../index.js'
 
-const agent = { id: 'current-session' }
-
 const candidates = [
   {
     sessionId: 'child-session',
@@ -23,11 +21,17 @@ const candidates = [
   },
 ]
 
+let agentSequence = 0
+
 function harness({ found = candidates, error } = {}) {
+  agentSequence += 1
+  const agent = { id: `current-session-${agentSequence}` }
   const tools = {}
   const sections = []
+  let calls = 0
   const resolver = {
     async listCandidates(_agent, query, limit) {
+      calls += 1
       if (error !== undefined) throw error
       const matched = query === ''
         ? found
@@ -44,11 +48,14 @@ function harness({ found = candidates, error } = {}) {
     get: name => name === 'sessionReferenceResolver' ? resolver : undefined,
   }
   apply(ctx)
-  return { tools, sections, tool: tools.reference_session }
-}
-
-function execution(args) {
-  return { agent, signal: new AbortController().signal, arguments: args }
+  return {
+    tools,
+    sections,
+    tool: tools.reference_session,
+    agent,
+    calls: () => calls,
+    exec: args => ({ agent, signal: new AbortController().signal, arguments: args }),
+  }
 }
 
 test('registers the reference_session tool and its prompt guidance', () => {
@@ -59,57 +66,72 @@ test('registers the reference_session tool and its prompt guidance', () => {
   assert.match(sections[0].text, /reference_session/)
 })
 
-test('lists candidates as paste-ready links with a workspace hint', async () => {
-  const { tool } = harness()
-  const text = await tool.execute({ query: '' }, execution({ query: '' }))
+test('lists candidates as paste-ready links with a workspace hint on its own line', async () => {
+  const { tool, exec } = harness()
+  const text = await tool.execute({ query: '' }, exec({ query: '' }))
   assert.match(text, /^- \[Fix the login flow\]\(dsh-session:[A-Za-z0-9_-]+\)$/m)
   assert.match(text, /^  workspace: \/work\/other$/m)
 })
 
 test('resolves one exact session id', async () => {
-  const { tool } = harness()
-  const text = await tool.execute({ session_id: 'child-session' }, execution({ session_id: 'child-session' }))
+  const { tool, exec } = harness()
+  const text = await tool.execute({ session_id: 'child-session' }, exec({ session_id: 'child-session' }))
   assert.equal(text, `[Fix the login flow](dsh-session:${Buffer.from('"child-session"').toString('base64url')})\n`)
 })
 
 test('accepts the camelCase sessionId alias', async () => {
-  const { tool } = harness()
-  const text = await tool.execute({ sessionId: 'other-session' }, execution({ sessionId: 'other-session' }))
+  const { tool, exec } = harness()
+  const text = await tool.execute({ sessionId: 'other-session' }, exec({ sessionId: 'other-session' }))
   assert.match(text, /^\[Other workspace\]/)
 })
 
+test('caches one discovery page for repeated identical calls', async () => {
+  const { tool, exec, calls } = harness()
+  await tool.execute({ query: 'login' }, exec({ query: 'login' }))
+  await tool.execute({ query: 'login' }, exec({ query: 'login' }))
+  assert.equal(calls(), 1)
+})
+
+test('answers an exact id from a cached listing', async () => {
+  const { tool, exec, calls } = harness()
+  await tool.execute({ query: '' }, exec({ query: '' }))
+  const text = await tool.execute({ session_id: 'other-session' }, exec({ session_id: 'other-session' }))
+  assert.match(text, /^\[Other workspace\]/)
+  assert.equal(calls(), 1)
+})
+
 test('rejects unknown keys, conflicting aliases, and an empty id', async () => {
-  const { tool } = harness()
+  const { tool, exec } = harness()
   await assert.rejects(
-    tool.execute({ id: 'child-session' }, execution({ id: 'child-session' })),
+    tool.execute({ id: 'child-session' }, exec({ id: 'child-session' })),
     /does not accept id/,
   )
   await assert.rejects(
-    tool.execute({ session_id: 'a', sessionId: 'b' }, execution({ session_id: 'a', sessionId: 'b' })),
+    tool.execute({ session_id: 'a', sessionId: 'b' }, exec({ session_id: 'a', sessionId: 'b' })),
     /conflicting/,
   )
   await assert.rejects(
-    tool.execute({ session_id: '   ' }, execution({ session_id: '   ' })),
+    tool.execute({ session_id: '   ' }, exec({ session_id: '   ' })),
     /non-empty/,
   )
 })
 
 test('reports an unknown or self session id', async () => {
-  const { tool } = harness()
+  const { tool, exec, agent } = harness()
   await assert.rejects(
-    tool.execute({ session_id: 'missing' }, execution({ session_id: 'missing' })),
+    tool.execute({ session_id: 'missing' }, exec({ session_id: 'missing' })),
     /was not found/,
   )
   await assert.rejects(
-    tool.execute({ session_id: 'current-session' }, execution({ session_id: 'current-session' })),
+    tool.execute({ session_id: agent.id }, exec({ session_id: agent.id })),
     /cannot be referenced from itself/,
   )
 })
 
 test('rejects an invalid limit', async () => {
-  const { tool } = harness()
+  const { tool, exec } = harness()
   await assert.rejects(
-    tool.execute({ limit: 0 }, execution({ limit: 0 })),
+    tool.execute({ limit: 0 }, exec({ limit: 0 })),
     /limit must be an integer/,
   )
 })

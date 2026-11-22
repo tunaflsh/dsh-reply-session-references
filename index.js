@@ -24,6 +24,21 @@ const DEFAULT_LIMIT = 10
 /** Largest candidate page accepted from a model call. */
 const MAX_LIMIT = 50
 
+/** Cooperative deadline for one discovery call; a hung projection read must not stall the turn. */
+const LOOKUP_DEADLINE_MS = 8000
+
+/** How long one successful discovery page may answer repeated calls. */
+const LOOKUP_CACHE_TTL_MS = 30_000
+
+/** Maximum cached pages kept across calls. */
+const LOOKUP_CACHE_LIMIT = 50
+
+/** Successful candidate pages keyed by agent, query, and limit. */
+const pageCache = new Map()
+
+/** Discovery calls already running, so identical concurrent calls share one lookup. */
+const inFlight = new Map()
+
 /** Prompt guidance shared by every agent that can call the tool. */
 const PROMPT_TEXT = 'To cite another session or a subagent conversation in your reply, '
   + 'call reference_session and paste the Markdown link it returns exactly as given. '
@@ -80,6 +95,7 @@ export function apply(ctx) {
     parameters: PARAMETERS,
     output: TEXT_OUTPUT,
     isConcurrencySafe: () => true,
+    timeoutMs: 12_000,
     execute: (args, exec) => executeReference(ctx, args, exec),
   })
 }
@@ -104,7 +120,9 @@ async function executeReference(ctx, args, exec) {
   const signal = exec.signal
 
   if (input.sessionId !== undefined) {
-    const candidates = await resolver.listCandidates(agent, input.sessionId, MAX_LIMIT, signal)
+    const cached = findCachedCandidate(agent.id, input.sessionId)
+    if (cached !== undefined) return `${formatSessionReference(cached)}\n`
+    const candidates = await lookupCandidates(resolver, agent, input.sessionId, MAX_LIMIT, signal)
     const candidate = candidates.find(item => item.sessionId === input.sessionId)
     if (candidate === undefined) {
       if (agent.id === input.sessionId) {
@@ -115,7 +133,7 @@ async function executeReference(ctx, args, exec) {
     return `${formatSessionReference(candidate)}\n`
   }
 
-  const candidates = await resolver.listCandidates(agent, input.query, input.limit, signal)
+  const candidates = await lookupCandidates(resolver, agent, input.query, input.limit, signal)
   if (candidates.length === 0) {
     return input.query === '' ? 'No other sessions are available.\n' : 'No matching sessions.\n'
   }
@@ -125,6 +143,98 @@ async function executeReference(ctx, args, exec) {
       ? link
       : `${link}\n  workspace: ${singleLine(candidate.cwd)}`
   }).join('\n')}\n`
+}
+
+/**
+ * Resolve one discovery page with a cooperative deadline, short cache, and
+ * in-flight sharing. The host resolver labels every listed session, so a
+ * profile with many large live sessions can take seconds; a reference lookup
+ * must fail with guidance instead of stalling the turn indefinitely.
+ * @param resolver - host session-reference resolver.
+ * @param agent - requesting agent.
+ * @param query - title/id/working-directory query.
+ * @param limit - maximum candidates.
+ * @param signal - caller cancellation.
+ * @returns the candidate page.
+ */
+async function lookupCandidates(resolver, agent, query, limit, signal) {
+  const cacheKey = `${agent.id}\u0000${query}\u0000${limit}`
+  const cached = readCachedPage(cacheKey)
+  if (cached !== undefined) return cached
+  const running = inFlight.get(cacheKey)
+  if (running !== undefined) return running
+
+  const operation = (async () => {
+    const deadline = AbortSignal.timeout(LOOKUP_DEADLINE_MS)
+    const combined = AbortSignal.any([signal, deadline])
+    try {
+      const items = await resolver.listCandidates(agent, query, limit, combined)
+      writeCachedPage(cacheKey, agent.id, items)
+      return items
+    } catch (error) {
+      if (deadline.aborted && !signal.aborted) {
+        throw new Error(`Session lookup did not finish within ${LOOKUP_DEADLINE_MS / 1000}s. Use the session-search tool to find the exact session id, then call reference_session with session_id.`)
+      }
+      throw error
+    }
+  })()
+  inFlight.set(cacheKey, operation)
+  try {
+    return await operation
+  } finally {
+    inFlight.delete(cacheKey)
+  }
+}
+
+/**
+ * Read one cached page while it is fresh.
+ * @param key - cache key.
+ * @returns the cached page, or undefined.
+ */
+function readCachedPage(key) {
+  const entry = pageCache.get(key)
+  if (entry === undefined) return undefined
+  if (Date.now() - entry.at > LOOKUP_CACHE_TTL_MS) {
+    pageCache.delete(key)
+    return undefined
+  }
+  return entry.items
+}
+
+/**
+ * Store one fresh page and keep the cache bounded.
+ * @param key - cache key.
+ * @param agentId - requesting agent id.
+ * @param items - candidate page.
+ */
+function writeCachedPage(key, agentId, items) {
+  pageCache.delete(key)
+  pageCache.set(key, { agentId, at: Date.now(), items })
+  while (pageCache.size > LOOKUP_CACHE_LIMIT) {
+    const oldest = pageCache.keys().next().value
+    if (oldest === undefined) break
+    pageCache.delete(oldest)
+  }
+}
+
+/**
+ * Find an exact session in any fresh page before paying for another discovery.
+ * @param agentId - requesting agent id.
+ * @param sessionId - exact session id.
+ * @returns the cached candidate, or undefined.
+ */
+function findCachedCandidate(agentId, sessionId) {
+  const now = Date.now()
+  for (const [key, entry] of pageCache) {
+    if (now - entry.at > LOOKUP_CACHE_TTL_MS) {
+      pageCache.delete(key)
+      continue
+    }
+    if (entry.agentId !== agentId) continue
+    const candidate = entry.items.find(item => item.sessionId === sessionId)
+    if (candidate !== undefined) return candidate
+  }
+  return undefined
 }
 
 /**
