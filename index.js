@@ -41,9 +41,11 @@ const inFlight = new Map()
 
 /** Prompt guidance shared by every agent that can call the tool. */
 const PROMPT_TEXT = 'To cite another session or a subagent conversation in your reply, '
-  + 'call reference_session and paste the Markdown link it returns exactly as given. '
+  + 'find it with the available session-search tool first, then call reference_session '
+  + 'with its exact session_id and paste the returned Markdown link exactly as given. '
   + 'Use it when the user asks you to cite, quote, or point to another conversation, '
   + 'or when your answer depends on one; do not cite the current session. '
+  + 'A query-only listing is a convenience and may time out in profiles with many sessions. '
   + 'The link destination is a dsh-session: URI, and the Chat view renders it as a '
   + 'clickable session chip. Do not invent session URIs, wrap the link in backticks, '
   + 'or add a leading "@".'
@@ -55,11 +57,11 @@ const PARAMETERS = {
   properties: {
     query: {
       type: 'string',
-      description: 'Case-insensitive text matched against session title, id, and working directory. Omit to list sessions.',
+      description: 'Optional convenience filter by title, id, or working directory. May be slow in profiles with many sessions; prefer session_id from session search.',
     },
     session_id: {
       type: 'string',
-      description: 'Exact session id to reference, usually found by searching sessions first. Takes precedence over query.',
+      description: 'Exact session id from session search. This is the fast path and takes precedence over query.',
     },
     limit: {
       type: 'integer',
@@ -91,7 +93,7 @@ export function apply(ctx) {
 
   ctx.tools.register({
     name: 'reference_session',
-    description: 'Find another session, including a subagent conversation, and return a Markdown session reference for your reply.',
+    description: 'Return a Markdown session reference for your reply. Prefer session_id from session search; a title query lists candidates and may be slow in large profiles.',
     parameters: PARAMETERS,
     output: TEXT_OUTPUT,
     isConcurrencySafe: () => true,
@@ -120,14 +122,17 @@ async function executeReference(ctx, args, exec) {
   const signal = exec.signal
 
   if (input.sessionId !== undefined) {
+    if (agent.id === input.sessionId) {
+      throw new Error('The current session cannot be referenced from itself')
+    }
     const cached = findCachedCandidate(agent.id, input.sessionId)
     if (cached !== undefined) return `${formatSessionReference(cached)}\n`
+    const exact = await resolveExact(ctx, agent, input.sessionId, signal)
+    if (exact === null) throw new Error(`Session "${input.sessionId}" was not found`)
+    if (exact !== undefined) return `${formatSessionReference(exact)}\n`
     const candidates = await lookupCandidates(resolver, agent, input.sessionId, MAX_LIMIT, signal)
     const candidate = candidates.find(item => item.sessionId === input.sessionId)
     if (candidate === undefined) {
-      if (agent.id === input.sessionId) {
-        throw new Error('The current session cannot be referenced from itself')
-      }
       throw new Error(`Session "${input.sessionId}" was not found`)
     }
     return `${formatSessionReference(candidate)}\n`
@@ -143,6 +148,68 @@ async function executeReference(ctx, args, exec) {
       ? link
       : `${link}\n  workspace: ${singleLine(candidate.cwd)}`
   }).join('\n')}\n`
+}
+
+/**
+ * Resolve one exact session from metadata and its single label projection.
+ * This avoids the resolver's all-session labeling for the common
+ * "search, then reference the id" flow.
+ * @param ctx - Host plugin context.
+ * @param agent - requesting agent.
+ * @param sessionId - exact target session id.
+ * @param signal - caller cancellation.
+ * @returns the candidate, null when the corpus has no such session, or
+ *   undefined when the fast source is unavailable.
+ */
+async function resolveExact(ctx, agent, sessionId, signal) {
+  const query = ctx.get('sessionQuery')
+  if (query === undefined) return undefined
+  const deadline = AbortSignal.timeout(LOOKUP_DEADLINE_MS)
+  const combined = AbortSignal.any([signal, deadline])
+  let records
+  try {
+    records = await query.listSessions(combined)
+  } catch (error) {
+    if (deadline.aborted && !signal.aborted) {
+      throw new Error(`Session lookup did not finish within ${LOOKUP_DEADLINE_MS / 1000}s. Try again, or use session search to confirm the id.`)
+    }
+    throw error
+  }
+  const record = records.find(item => item.header.id === sessionId)
+  if (record === undefined) return null
+
+  const sessions = ctx.get('sessions')
+  const projections = ctx.get('sessionProjections')
+  const cache = ctx.get('sessionProjectionCache')
+  const live = sessions?.get(sessionId)
+  let snapshot
+  try {
+    snapshot = live !== undefined && projections !== undefined
+      ? projections.snapshot(live, ['title', 'subagent'])
+      : cache?.cachedSnapshot(record.header, ['title', 'subagent'])
+  } catch {
+    snapshot = undefined
+  }
+  const label = titleOf(snapshot) ?? String(sessionId)
+  const subagent = snapshot?.values.subagent
+  return {
+    sessionId,
+    label,
+    displayTitle: subagent === null || subagent === undefined ? label : subagent.label ?? label,
+    ...record.header.cwd === undefined ? {} : { cwd: record.header.cwd },
+    sameWorkspace: record.header.cwd !== undefined && record.header.cwd === agent.session?.header?.cwd,
+    createdAt: record.header.createdAt,
+  }
+}
+
+/**
+ * Read a projection title value.
+ * @param snapshot - projection snapshot, when available.
+ * @returns its title, or undefined.
+ */
+function titleOf(snapshot) {
+  const title = snapshot?.values.title
+  return title === undefined || title === null ? undefined : title
 }
 
 /**

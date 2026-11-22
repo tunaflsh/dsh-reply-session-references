@@ -21,17 +21,21 @@ adds one Host tool plus one small Client module:
 
 ## Use
 
-Ask the agent to reference a session, or let it decide. The agent calls:
+Ask the agent to reference a session, or let it decide. The fast path is to find
+the session with session search, then call the tool with its exact id:
+
+```json
+{ "session_id": "01J..." }
+```
+
+A convenience query lists matching titles, ids, and working directories:
 
 ```json
 { "query": "release notes" }
 ```
 
-or, for a known id:
-
-```json
-{ "session_id": "01J..." }
-```
+The query path labels every listed session, so it is bounded by an 8-second
+deadline in large profiles; the exact-id path resolves one session only.
 
 The tool returns links such as:
 
@@ -60,6 +64,9 @@ DSH tooling can decode it normally.
   inactive instead of registering a broken tool.
 - The agent must paste the returned link unchanged. The plugin does not scan plain
   session names, bare ids, or invented URIs.
+- Discovery labels every listed session. A lookup that exceeds 8 seconds returns
+  guidance to find the id with session search and retry by `session_id`; successful
+  pages are cached for 30 seconds.
 - Only rendered Markdown links are styled. Queued previews, the composer, and raw
   tool output are not conversation surfaces.
 - A link whose URI does not decode keeps the chip styling but does nothing on click.

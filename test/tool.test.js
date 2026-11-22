@@ -23,9 +23,12 @@ const candidates = [
 
 let agentSequence = 0
 
-function harness({ found = candidates, error } = {}) {
+function harness({ found = candidates, error, fast = false } = {}) {
   agentSequence += 1
-  const agent = { id: `current-session-${agentSequence}` }
+  const agent = {
+    id: `current-session-${agentSequence}`,
+    session: { header: { cwd: '/work/app' } },
+  }
   const tools = {}
   const sections = []
   let calls = 0
@@ -45,7 +48,29 @@ function harness({ found = candidates, error } = {}) {
     agents: { currentInitiator: () => agent },
     systemPrompt: { section: section => sections.push(section) },
     tools: { register: definition => { tools[definition.name] = definition } },
-    get: name => name === 'sessionReferenceResolver' ? resolver : undefined,
+    get(name) {
+      if (name === 'sessionReferenceResolver') return resolver
+      if (!fast) return undefined
+      if (name === 'sessionQuery') {
+        return {
+          async listSessions() {
+            return found.map(candidate => ({
+              header: { id: candidate.sessionId, cwd: candidate.cwd, createdAt: candidate.createdAt },
+            }))
+          },
+        }
+      }
+      if (name === 'sessions') return { get: () => undefined }
+      if (name === 'sessionProjectionCache') {
+        return {
+          cachedSnapshot(header) {
+            const candidate = found.find(item => item.sessionId === header.id)
+            return { values: { title: candidate?.displayTitle ?? candidate?.label, subagent: null } }
+          },
+        }
+      }
+      return undefined
+    },
   }
   apply(ctx)
   return {
@@ -98,6 +123,13 @@ test('answers an exact id from a cached listing', async () => {
   const text = await tool.execute({ session_id: 'other-session' }, exec({ session_id: 'other-session' }))
   assert.match(text, /^\[Other workspace\]/)
   assert.equal(calls(), 1)
+})
+
+test('answers an exact id from one label projection without the resolver', async () => {
+  const { tool, exec, calls } = harness({ fast: true })
+  const text = await tool.execute({ session_id: 'child-session' }, exec({ session_id: 'child-session' }))
+  assert.match(text, /^\[Fix the login flow\]/)
+  assert.equal(calls(), 0)
 })
 
 test('rejects unknown keys, conflicting aliases, and an empty id', async () => {
