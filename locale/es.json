@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Referencias de sesión en respuestas",
+    "description": "Permite que un agente cite otra sesión o una conversación de subagente en su respuesta. El agente llama a reference_session y pega el enlace Markdown devuelto; Chat lo muestra como el mismo chip de sesión de los mensajes del usuario y abre esa sesión al hacer clic. La herramienta solo lee títulos, identificadores y directorios de trabajo de las sesiones. Al desactivar el plugin se elimina la herramienta y los enlaces existentes quedan como Markdown normal."
+  }
+}
