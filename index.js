@@ -120,10 +120,10 @@ async function executeReference(ctx, args, exec) {
     return input.query === '' ? 'No other sessions are available.\n' : 'No matching sessions.\n'
   }
   return `${candidates.map(candidate => {
-    const location = candidate.sameWorkspace || candidate.cwd === undefined
-      ? ''
-      : ` (workspace: ${singleLine(candidate.cwd)})`
-    return `- ${formatSessionReference(candidate)}${location}`
+    const link = `- ${formatSessionReference(candidate)}`
+    return candidate.sameWorkspace || candidate.cwd === undefined
+      ? link
+      : `${link}\n  workspace: ${singleLine(candidate.cwd)}`
   }).join('\n')}\n`
 }
 

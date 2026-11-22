@@ -150,17 +150,15 @@ a[href^="dsh-session:"][href]:focus-visible {
     }
 
     /**
-     * Resolve the clickable session anchor behind an event target.
+     * Resolve the session anchor behind an event target.
      * @param {Event} event - a document-level pointer event.
-     * @returns {HTMLAnchorElement | null} the anchor, when it carries a decodable URI.
+     * @returns {HTMLAnchorElement | null} the anchor carrying a session URI.
      */
     function sessionAnchor(event) {
       const target = event.target
-      const anchor = target instanceof Element
+      return target instanceof Element
         ? target.closest(`a[href^="${SCHEME}"]`)
         : null
-      if (anchor === null) return null
-      return decodeSessionId(anchor.getAttribute('href') ?? '') === undefined ? null : anchor
     }
 
     /** Context captured by apply, read lazily so navigation starts whenever clicked. */
@@ -174,14 +172,14 @@ a[href^="dsh-session:"][href]:focus-visible {
       if (event.defaultPrevented) return
       const anchor = sessionAnchor(event)
       if (anchor === null) return
-      const workspace = ctxRef?.get('uiWorkspace')
-      if (workspace === undefined || typeof workspace.openSession !== 'function') return
       // A custom scheme has no browser destination; never let a modified or
       // non-primary click hand it to the browser.
       event.preventDefault()
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
       const sessionId = decodeSessionId(anchor.getAttribute('href') ?? '')
       if (sessionId === undefined) return
+      const workspace = ctxRef?.get('uiWorkspace')
+      if (workspace === undefined || typeof workspace.openSession !== 'function') return
       event.stopPropagation()
       try {
         workspace.openSession(sessionId)

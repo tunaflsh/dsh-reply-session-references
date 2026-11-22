@@ -63,7 +63,7 @@ test('lists candidates as paste-ready links with a workspace hint', async () => 
   const { tool } = harness()
   const text = await tool.execute({ query: '' }, execution({ query: '' }))
   assert.match(text, /^- \[Fix the login flow\]\(dsh-session:[A-Za-z0-9_-]+\)$/m)
-  assert.match(text, /\(workspace: \/work\/other\)/)
+  assert.match(text, /^  workspace: \/work\/other$/m)
 })
 
 test('resolves one exact session id', async () => {
