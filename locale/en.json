@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Reply session references",
-    "description": "Lets an agent cite another session or a subagent conversation in its reply. The agent calls reference_session and pastes the returned Markdown link; Chat renders it as the same session chip used in user messages and opens that session when clicked. The tool reads only session titles, ids, and working directories. Disabling the plugin removes the tool and leaves existing links as plain Markdown.",
+    "description": "Lets an agent cite another session or a subagent conversation in its reply. Ask the agent to cite a session; the returned Markdown link renders as the same session chip used in user messages and opens that session when clicked. The tool reads only session titles, ids, and working-directory paths, including sessions from other workspaces. Disabling the plugin removes the tool and chip styling; existing links keep their default Markdown appearance and no longer open the session.",
     "detail": "docs/DETAIL.md"
   }
 }

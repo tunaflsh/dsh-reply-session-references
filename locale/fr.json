@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Références de session dans les réponses",
-    "description": "Permet à un agent de citer une autre session ou une conversation de sous-agent dans sa réponse. L'agent appelle reference_session et colle le lien Markdown renvoyé ; Chat l'affiche comme la même puce de session que dans les messages de l'utilisateur et ouvre cette session au clic. L'outil ne lit que les titres, identifiants et répertoires de travail des sessions. Désactiver le plugin retire l'outil et laisse les liens existants en Markdown brut."
+    "description": "Permet à un agent de citer une autre session ou une conversation de sous-agent dans sa réponse. Demandez à l'agent de citer une session ; le lien Markdown renvoyé s'affiche comme la même puce de session que dans les messages de l'utilisateur et ouvre cette session au clic. L'outil ne lit que les titres, identifiants et chemins de répertoire de travail des sessions, y compris celles d'autres espaces de travail. Désactiver le plugin retire l'outil et le style de puce ; les liens existants reprennent l'apparence d'un lien Markdown normal et n'ouvrent plus la session."
   }
 }

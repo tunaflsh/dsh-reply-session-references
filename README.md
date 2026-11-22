@@ -4,6 +4,10 @@ Lets an agent cite another session — including a subagent conversation — ins
 reply, rendered as the same session chip DSH uses for user-message `@` mentions and
 clickable to open the cited session.
 
+> The workspace directory is named `dsh-session-reference`; the package is named
+> `dsh-reply-session-references` to avoid confusion with the built-in
+> `@deepseek-ai/dsh-session-reference` service it consumes.
+
 The plugin never rewrites the session log and never replaces a built-in Chat slot. It
 adds one Host tool plus one small Client module:
 
@@ -58,11 +62,12 @@ DSH tooling can decode it normally.
   session names, bare ids, or invented URIs.
 - Only rendered Markdown links are styled. Queued previews, the composer, and raw
   tool output are not conversation surfaces.
-- A link whose URI does not decode is left as an ordinary link.
+- A link whose URI does not decode keeps the chip styling but does nothing on click.
+  The tool never produces one.
 - Clicking requires the Web workspace navigation service; a composition without it
   keeps the styled link but does not navigate.
-- Disabling the plugin removes the tool and the stylesheet; existing links remain
-  plain Markdown.
+- Disabling the plugin removes the tool and the stylesheet. Existing links keep the
+  default Markdown link appearance and no longer open the session.
 
 ## Development
 
@@ -76,4 +81,6 @@ node --test "test/*.test.js"
 Install the directory as a local bundle with **Plugins → Add plugin**, or through
 `plugin_manager` `install_bundle` with this directory as the target.
 
-Verified against DSH `0.2.2-rc.5` (`web` Client, `desktop` profile).
+Built and host-tested against DSH `0.2.2-rc.5` (`web` Client, `desktop` profile).
+The Host tool, URI codec, and click path are covered by the live session and the
+test harness above; rendered pixels were not visually verified in this environment.

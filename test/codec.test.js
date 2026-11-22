@@ -38,3 +38,7 @@ test('collapses whitespace and falls back to the session id', () => {
   assert.equal(displayLabel({ sessionId: 's', label: '  two\nlines  ' }), 'two lines')
   assert.equal(displayLabel({ sessionId: 's', label: '   ', displayTitle: '' }), 's')
 })
+
+test('strips bidi controls and line separators from labels', () => {
+  assert.equal(displayLabel({ sessionId: 's', label: 'safe\u202eevil\u2028next' }), 'safeevil next')
+})

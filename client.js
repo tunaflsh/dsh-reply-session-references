@@ -21,14 +21,12 @@
 window.__ModuleLoader__.load({
   id: 'dsh-reply-session-references',
   factory() {
-    /** Package identity, matching package.json. */
-    const VERSION = '0.1.0'
-    /** Diagnostic marker read by a live verification pass. */
-    const DEBUG_KEY = '__DSH_REPLY_SESSION_REFERENCES__'
     /** URI scheme reserved for session references. */
     const SCHEME = 'dsh-session:'
     /** Stylesheet identity used for HMR refresh and disposal. */
     const CSS_ID = 'dsh-reply-session-references'
+    /** Largest payload accepted from a hand-written link. */
+    const MAX_PAYLOAD_LENGTH = 2048
 
     // The same 16px chat-bubble outline the host's session reference chip
     // draws. Used as a mask so `currentColor` keeps the chipped text color.
@@ -48,22 +46,23 @@ window.__ModuleLoader__.load({
     // The reference chip's metrics come from the host's user-text styles; the
     // dotted underline is the host's clickable-mention affordance. The anchor
     // rules deliberately win over the Markdown link defaults (same specificity,
-    // later stylesheet).
+    // later stylesheet). Host Markdown adds a URL glyph to every text link;
+    // hide it so the chip shows only the chat-bubble glyph.
     const CSS = `
-a[href^="dsh-session:"] {
-  color: var(--dsw-alias-state-business-primary);
+a[href^="dsh-session:"][href] {
+  color: var(--dsw-alias-state-business-primary, var(--dsw-alias-link, currentColor));
   font-weight: 500;
   text-decoration: none;
   margin: 0 2px;
   padding: 0;
   border: 0;
-  border-radius: var(--dsw-radius-xs);
   white-space: inherit;
   overflow-wrap: anywhere;
   text-align: inherit;
   cursor: pointer;
 }
-a[href^="dsh-session:"]::before {
+a[href^="dsh-session:"][href] > svg { display: none; }
+a[href^="dsh-session:"][href]::before {
   content: "";
   display: inline-block;
   width: 1em;
@@ -74,14 +73,20 @@ a[href^="dsh-session:"]::before {
   -webkit-mask: url("${SESSION_ICON}") center / contain no-repeat;
   mask: url("${SESSION_ICON}") center / contain no-repeat;
 }
-a[href^="dsh-session:"]:focus { outline: none; }
-a[href^="dsh-session:"]:hover,
-a[href^="dsh-session:"]:focus {
+a[href^="dsh-session:"][href]:focus { outline: none; }
+a[href^="dsh-session:"][href]:focus {
   text-decoration: underline dotted;
   text-decoration-color: currentColor;
   text-underline-offset: 3px;
 }
-a[href^="dsh-session:"]:focus-visible {
+@media (hover: hover) {
+  a[href^="dsh-session:"][href]:hover {
+    text-decoration: underline dotted;
+    text-decoration-color: currentColor;
+    text-underline-offset: 3px;
+  }
+}
+a[href^="dsh-session:"][href]:focus-visible {
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
 `
@@ -96,6 +101,8 @@ a[href^="dsh-session:"]:focus-visible {
         return
       }
       const tag = document.createElement('style')
+      tag.dataset.plugin = CSS_ID
+      tag.dataset.pluginCss = CSS_ID
       tag.dataset.dshCss = CSS_ID
       tag.textContent = CSS
       document.head.appendChild(tag)
@@ -108,6 +115,18 @@ a[href^="dsh-session:"]:focus-visible {
     }
 
     /**
+     * Re-encode one payload in canonical base64url form.
+     * @param {string} value - decoded session id.
+     * @returns {string} base64url payload.
+     */
+    function encodePayload(value) {
+      const bytes = new TextEncoder().encode(JSON.stringify(value))
+      let binary = ''
+      for (const byte of bytes) binary += String.fromCharCode(byte)
+      return btoa(binary).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '')
+    }
+
+    /**
      * Decode a canonical session-reference payload.
      * @param {string} href - anchor destination.
      * @returns {string | undefined} the session id, or undefined for a malformed URI.
@@ -115,6 +134,7 @@ a[href^="dsh-session:"]:focus-visible {
     function decodeSessionId(href) {
       if (!href.startsWith(SCHEME)) return undefined
       const payload = href.slice(SCHEME.length)
+      if (payload.length === 0 || payload.length > MAX_PAYLOAD_LENGTH) return undefined
       if (!/^[A-Za-z0-9_-]+$/.test(payload)) return undefined
       try {
         const base64 = payload.replace(/-/gu, '+').replace(/_/gu, '/')
@@ -122,42 +142,72 @@ a[href^="dsh-session:"]:focus-visible {
         const binary = atob(padded)
         const bytes = Uint8Array.from(binary, character => character.charCodeAt(0))
         const value = JSON.parse(new TextDecoder().decode(bytes))
-        return typeof value === 'string' && value !== '' ? value : undefined
+        if (typeof value !== 'string' || value === '') return undefined
+        return encodePayload(value) === payload ? value : undefined
       } catch {
         return undefined
       }
     }
 
     /**
-     * Navigate from a clicked session reference through the host workspace UI.
-     * @param {MouseEvent} event - the document-level click.
+     * Resolve the clickable session anchor behind an event target.
+     * @param {Event} event - a document-level pointer event.
+     * @returns {HTMLAnchorElement | null} the anchor, when it carries a decodable URI.
      */
-    function handleClick(event) {
-      if (event.defaultPrevented || event.button !== 0
-        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    function sessionAnchor(event) {
       const target = event.target
       const anchor = target instanceof Element
         ? target.closest(`a[href^="${SCHEME}"]`)
         : null
-      if (anchor === null) return
-      const sessionId = decodeSessionId(anchor.getAttribute('href') ?? '')
-      if (sessionId === undefined) return
-      const workspace = ctxRef?.get('uiWorkspace')
-      if (workspace === undefined || typeof workspace.openSession !== 'function') return
-      event.preventDefault()
-      event.stopPropagation()
-      try {
-        workspace.openSession(sessionId)
-      } catch (error) {
-        console.error('[dsh-reply-session-references] opening the session failed', error)
-      }
+      if (anchor === null) return null
+      return decodeSessionId(anchor.getAttribute('href') ?? '') === undefined ? null : anchor
     }
 
     /** Context captured by apply, read lazily so navigation starts whenever clicked. */
     let ctxRef = null
 
     /**
-     * Browser plugin body: install the styles and the delegated click handler.
+     * Navigate from a clicked session reference through the host workspace UI.
+     * @param {MouseEvent} event - the document-level click.
+     */
+    function handleClick(event) {
+      if (event.defaultPrevented) return
+      const anchor = sessionAnchor(event)
+      if (anchor === null) return
+      const workspace = ctxRef?.get('uiWorkspace')
+      if (workspace === undefined || typeof workspace.openSession !== 'function') return
+      // A custom scheme has no browser destination; never let a modified or
+      // non-primary click hand it to the browser.
+      event.preventDefault()
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      const sessionId = decodeSessionId(anchor.getAttribute('href') ?? '')
+      if (sessionId === undefined) return
+      event.stopPropagation()
+      try {
+        workspace.openSession(sessionId)
+      } catch (error) {
+        const label = anchor.textContent?.trim() || 'session'
+        anchor.setAttribute('title', `Session unavailable: ${label}`)
+        anchor.setAttribute('aria-label', `Session unavailable: ${label}`)
+        console.error('[dsh-reply-session-references] opening the session failed', error)
+      }
+    }
+
+    /**
+     * Swallow middle-click on a session reference instead of opening a broken
+     * custom-scheme tab.
+     * @param {MouseEvent} event - the document-level auxclick.
+     */
+    function handleAuxClick(event) {
+      if (event.defaultPrevented || event.button !== 1) return
+      const anchor = sessionAnchor(event)
+      if (anchor === null) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+
+    /**
+     * Browser plugin body: install the styles and the delegated pointer handlers.
      * @param {object} ctx - Client plugin context.
      */
     function apply(ctx) {
@@ -168,14 +218,12 @@ a[href^="dsh-session:"]:focus-visible {
       }, `${CSS_ID}: styles`)
       ctx.effect(() => {
         document.addEventListener('click', handleClick, true)
-        return () => document.removeEventListener('click', handleClick, true)
-      }, `${CSS_ID}: click navigation`)
-      ctx.effect(() => {
-        globalThis[DEBUG_KEY] = { version: VERSION, ready: true }
+        document.addEventListener('auxclick', handleAuxClick, true)
         return () => {
-          delete globalThis[DEBUG_KEY]
+          document.removeEventListener('click', handleClick, true)
+          document.removeEventListener('auxclick', handleAuxClick, true)
         }
-      }, `${CSS_ID}: marker`)
+      }, `${CSS_ID}: pointer navigation`)
     }
 
     return { name: CSS_ID, apply }

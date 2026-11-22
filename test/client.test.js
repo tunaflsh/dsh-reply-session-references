@@ -4,7 +4,7 @@ import test from 'node:test'
 /**
  * Minimal DOM/loader harness for the client half. The module only uses
  * `document.createElement`, `document.head.appendChild`, querySelector for its
- * own style tag, one document click listener, `Element.closest`, and `atob`.
+ * own style tag, document pointer listeners, `Element.closest`, and `atob`.
  */
 const listeners = []
 const styles = []
@@ -66,19 +66,18 @@ await import('../client.js')
 
 const plugin = loaded.factory()
 
+/** Encode a session id the way the Host tool does. */
 function encode(sessionId) {
   return `dsh-session:${Buffer.from(JSON.stringify(sessionId), 'utf8').toString('base64url')}`
 }
 
-test('loads as the package client factory', () => {
-  assert.equal(loaded.id, 'dsh-reply-session-references')
-  assert.equal(plugin.name, 'dsh-reply-session-references')
-  assert.equal(typeof plugin.apply, 'function')
-})
-
-test('installs the stylesheet and one capturing click listener', () => {
-  const cleanups = []
+/**
+ * Apply the plugin against a fresh fake context.
+ * @returns {opened, stop} opened session ids and a teardown that runs every effect cleanup.
+ */
+function startPlugin() {
   const opened = []
+  const cleanups = []
   plugin.apply({
     effect(callback) {
       cleanups.push(callback())
@@ -87,48 +86,17 @@ test('installs the stylesheet and one capturing click listener', () => {
       return name === 'uiWorkspace' ? { openSession: id => opened.push(id) } : undefined
     },
   })
-  assert.equal(styles.length, 1)
-  const styleTag = styles[0]
-  assert.match(styleTag.textContent, /a\[href\^="dsh-session:"\]/)
-  assert.match(styleTag.textContent, /mask:/)
-  const click = listeners.find(item => item.type === 'click')
-  assert.equal(click.capture, true)
-
-  const event = {
-    defaultPrevented: false,
-    button: 0,
-    metaKey: false,
-    ctrlKey: false,
-    shiftKey: false,
-    altKey: false,
-    target: new Element(encode('session-xyz')),
-    prevented: false,
-    stopped: false,
-    preventDefault() { this.prevented = true },
-    stopPropagation() { this.stopped = true },
+  return {
+    opened,
+    stop() {
+      for (const cleanup of cleanups.splice(0)) cleanup()
+    },
   }
-  click.handler(event)
-  assert.deepEqual(opened, ['session-xyz'])
-  assert.equal(event.prevented, true)
-  assert.equal(event.stopped, true)
+}
 
-  for (const cleanup of cleanups) cleanup()
-  assert.equal(listeners.some(item => item.type === 'click'), false)
-  assert.equal(styleTag.removed, true)
-})
-
-test('ignores malformed URIs and modified clicks', () => {
-  const opened = []
-  plugin.apply({
-    effect(callback) {
-      callback()
-    },
-    get(name) {
-      return name === 'uiWorkspace' ? { openSession: id => opened.push(id) } : undefined
-    },
-  })
-  const click = listeners.find(item => item.type === 'click')
-  const event = href => ({
+/** Build one synthetic pointer event for the delegated handler. */
+function pointerEvent(href, overrides = {}) {
+  return {
     defaultPrevented: false,
     button: 0,
     metaKey: false,
@@ -136,14 +104,74 @@ test('ignores malformed URIs and modified clicks', () => {
     shiftKey: false,
     altKey: false,
     target: new Element(href),
-    preventDefault() {},
-    stopPropagation() {},
-  })
-  click.handler(event('dsh-session:not-json'))
-  click.handler(event(`${encode('session-xyz').slice(0, -1)}!`))
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true },
+    stopPropagation() { this.stopped = true },
+    ...overrides,
+  }
+}
+
+/** Find the live delegated handler for one event type. */
+function handlerFor(type) {
+  return listeners.find(item => item.type === type)?.handler
+}
+
+test('loads as the package client factory', () => {
+  assert.equal(loaded.id, 'dsh-reply-session-references')
+  assert.equal(plugin.name, 'dsh-reply-session-references')
+  assert.equal(typeof plugin.apply, 'function')
+})
+
+test('installs the chip stylesheet and capturing pointer handlers', () => {
+  const { opened, stop } = startPlugin()
+  assert.equal(styles.length, 1)
+  const styleTag = styles[0]
+  assert.match(styleTag.textContent, /a\[href\^="dsh-session:"\]\[href\]/)
+  assert.match(styleTag.textContent, /a\[href\^="dsh-session:"\]\[href\] > svg/)
+  assert.match(styleTag.textContent, /mask:/)
+  assert.equal(listeners.find(item => item.type === 'click').capture, true)
+  assert.equal(listeners.some(item => item.type === 'auxclick'), true)
+
+  const event = pointerEvent(encode('session-xyz'))
+  handlerFor('click')(event)
+  assert.deepEqual(opened, ['session-xyz'])
+  assert.equal(event.prevented, true)
+  assert.equal(event.stopped, true)
+
+  stop()
+  assert.equal(listeners.length, 0)
+  assert.equal(styleTag.removed, true)
+})
+
+test('ignores malformed URIs and does not navigate on modified clicks', () => {
+  const { opened, stop } = startPlugin()
+  const click = handlerFor('click')
+  click(pointerEvent('dsh-session:not-json'))
+  click(pointerEvent(`${encode('session-xyz').slice(0, -1)}!`))
   assert.deepEqual(opened, [])
-  const modified = event(encode('session-xyz'))
-  modified.metaKey = true
-  click.handler(modified)
+
+  const modified = pointerEvent(encode('session-xyz'), { metaKey: true })
+  click(modified)
   assert.deepEqual(opened, [])
+  assert.equal(modified.prevented, true, 'a custom scheme must never reach the browser')
+  stop()
+})
+
+test('rejects a non-canonical payload whose trailing bits decode the same value', () => {
+  const { opened, stop } = startPlugin()
+  const canonical = encode('abc').slice('dsh-session:'.length)
+  handlerFor('click')(pointerEvent(`dsh-session:${canonical.slice(0, -1)}J`))
+  assert.deepEqual(opened, [])
+  stop()
+})
+
+test('swallows middle-click on a session reference', () => {
+  const { opened, stop } = startPlugin()
+  const event = pointerEvent(encode('session-xyz'), { button: 1 })
+  handlerFor('auxclick')(event)
+  assert.equal(event.prevented, true)
+  assert.equal(event.stopped, true)
+  assert.deepEqual(opened, [])
+  stop()
 })

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Sitzungsverweise in Antworten",
-    "description": "Ermöglicht einem Agenten, in seiner Antwort auf eine andere Sitzung oder eine Subagenten-Konversation zu verweisen. Der Agent ruft reference_session auf und fügt den zurückgegebenen Markdown-Link ein; Chat zeigt ihn als denselben Sitzungs-Chip wie in Benutzernachrichten und öffnet die Sitzung per Klick. Das Werkzeug liest nur Titel, IDs und Arbeitsverzeichnisse von Sitzungen. Beim Deaktivieren des Plugins verschwindet das Werkzeug; vorhandene Links bleiben als reines Markdown."
+    "description": "Ermöglicht einem Agenten, in seiner Antwort auf eine andere Sitzung oder eine Subagenten-Konversation zu verweisen. Bitten Sie den Agenten, eine Sitzung zu zitieren; der zurückgegebene Markdown-Link erscheint als derselbe Sitzungs-Chip wie in Benutzernachrichten und öffnet die Sitzung per Klick. Das Werkzeug liest nur Titel, IDs und Arbeitsverzeichnispfade von Sitzungen, auch aus anderen Arbeitsbereichen. Beim Deaktivieren des Plugins verschwinden Werkzeug und Chip-Stil; vorhandene Links sehen wieder wie normale Markdown-Links aus und öffnen die Sitzung nicht mehr."
   }
 }

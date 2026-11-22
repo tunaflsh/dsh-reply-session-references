@@ -27,6 +27,8 @@ const MAX_LIMIT = 50
 /** Prompt guidance shared by every agent that can call the tool. */
 const PROMPT_TEXT = 'To cite another session or a subagent conversation in your reply, '
   + 'call reference_session and paste the Markdown link it returns exactly as given. '
+  + 'Use it when the user asks you to cite, quote, or point to another conversation, '
+  + 'or when your answer depends on one; do not cite the current session. '
   + 'The link destination is a dsh-session: URI, and the Chat view renders it as a '
   + 'clickable session chip. Do not invent session URIs, wrap the link in backticks, '
   + 'or add a leading "@".'
@@ -42,7 +44,7 @@ const PARAMETERS = {
     },
     session_id: {
       type: 'string',
-      description: 'Exact session id to reference, usually found with session_search. Takes precedence over query.',
+      description: 'Exact session id to reference, usually found by searching sessions first. Takes precedence over query.',
     },
     limit: {
       type: 'integer',
@@ -66,13 +68,15 @@ const TEXT_OUTPUT = {
 export function apply(ctx) {
   ctx.systemPrompt.section({
     name: 'tool:reply-session-references',
+    // After TOOL_SESSION_QUERY (2300); a fixed slot keeps this plugin active on
+    // hosts that predate the named order constant.
     order: 2350,
     text: PROMPT_TEXT,
   })
 
   ctx.tools.register({
     name: 'reference_session',
-    description: 'Find another session, including a subagent conversation, and return a Markdown session reference for your reply. Paste the returned link verbatim.',
+    description: 'Find another session, including a subagent conversation, and return a Markdown session reference for your reply.',
     parameters: PARAMETERS,
     output: TEXT_OUTPUT,
     isConcurrencySafe: () => true,
@@ -100,7 +104,7 @@ async function executeReference(ctx, args, exec) {
   const signal = exec.signal
 
   if (input.sessionId !== undefined) {
-    const candidates = await resolver.listCandidates(agent, input.sessionId, 1000, signal)
+    const candidates = await resolver.listCandidates(agent, input.sessionId, MAX_LIMIT, signal)
     const candidate = candidates.find(item => item.sessionId === input.sessionId)
     if (candidate === undefined) {
       if (agent.id === input.sessionId) {
@@ -118,9 +122,18 @@ async function executeReference(ctx, args, exec) {
   return `${candidates.map(candidate => {
     const location = candidate.sameWorkspace || candidate.cwd === undefined
       ? ''
-      : ` (workspace: ${candidate.cwd})`
+      : ` (workspace: ${singleLine(candidate.cwd)})`
     return `- ${formatSessionReference(candidate)}${location}`
   }).join('\n')}\n`
+}
+
+/**
+ * Collapse one value to a single display line.
+ * @param value - path or title text.
+ * @returns whitespace-collapsed text.
+ */
+function singleLine(value) {
+  return String(value).replace(/[\u0000-\u001f\u007f]+/gu, ' ').replace(/\s+/gu, ' ').trim()
 }
 
 /**
@@ -132,19 +145,34 @@ function readArguments(args) {
   if (args === null || typeof args !== 'object' || Array.isArray(args)) {
     throw new Error('reference_session expects an object argument')
   }
-  const { query, session_id: sessionId, limit } = args
+  const allowed = new Set(['query', 'session_id', 'sessionId', 'limit'])
+  const unknown = Object.keys(args).filter(key => !allowed.has(key))
+  if (unknown.length > 0) {
+    throw new Error(`reference_session does not accept ${unknown.join(', ')}; use query, session_id, or limit`)
+  }
+  const { query, session_id: sessionIdSnake, sessionId, limit } = args
   if (query !== undefined && typeof query !== 'string') {
     throw new Error('reference_session query must be a string')
   }
-  if (sessionId !== undefined && typeof sessionId !== 'string') {
+  if (sessionIdSnake !== undefined && typeof sessionIdSnake !== 'string') {
     throw new Error('reference_session session_id must be a string')
+  }
+  if (sessionId !== undefined && typeof sessionId !== 'string') {
+    throw new Error('reference_session sessionId must be a string')
+  }
+  if (sessionIdSnake !== undefined && sessionId !== undefined && sessionIdSnake !== sessionId) {
+    throw new Error('reference_session received conflicting session_id and sessionId')
   }
   if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LIMIT)) {
     throw new Error(`reference_session limit must be an integer from 1 to ${MAX_LIMIT}`)
   }
+  const rawId = sessionIdSnake ?? sessionId
+  if (rawId !== undefined && rawId.trim() === '') {
+    throw new Error('reference_session session_id must be a non-empty string')
+  }
   return {
-    query: query ?? '',
-    sessionId: sessionId === undefined || sessionId.trim() === '' ? undefined : sessionId.trim(),
+    query: query?.trim() ?? '',
+    sessionId: rawId?.trim(),
     limit: limit ?? DEFAULT_LIMIT,
   }
 }

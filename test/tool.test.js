@@ -72,6 +72,28 @@ test('resolves one exact session id', async () => {
   assert.equal(text, `[Fix the login flow](dsh-session:${Buffer.from('"child-session"').toString('base64url')})\n`)
 })
 
+test('accepts the camelCase sessionId alias', async () => {
+  const { tool } = harness()
+  const text = await tool.execute({ sessionId: 'other-session' }, execution({ sessionId: 'other-session' }))
+  assert.match(text, /^\[Other workspace\]/)
+})
+
+test('rejects unknown keys, conflicting aliases, and an empty id', async () => {
+  const { tool } = harness()
+  await assert.rejects(
+    tool.execute({ id: 'child-session' }, execution({ id: 'child-session' })),
+    /does not accept id/,
+  )
+  await assert.rejects(
+    tool.execute({ session_id: 'a', sessionId: 'b' }, execution({ session_id: 'a', sessionId: 'b' })),
+    /conflicting/,
+  )
+  await assert.rejects(
+    tool.execute({ session_id: '   ' }, execution({ session_id: '   ' })),
+    /non-empty/,
+  )
+})
+
 test('reports an unknown or self session id', async () => {
   const { tool } = harness()
   await assert.rejects(
