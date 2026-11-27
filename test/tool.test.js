@@ -152,7 +152,7 @@ test('resolves a subagent name from the list_agents catalog without the resolver
     }],
   })
   const text = await tool.execute({ subagent: 'silhouette-mod' }, exec({ subagent: 'silhouette-mod' }))
-  assert.match(text, /^\[.+\]\(dsh-session:/)
+  assert.match(text, /^\[Standalone silhouette mod\]\(dsh-session:/)
   assert.equal(calls(), 0)
 })
 

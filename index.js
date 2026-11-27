@@ -256,9 +256,11 @@ async function resolveSubagent(ctx, agent, name, signal) {
     throw new Error('The current session cannot be referenced from itself')
   }
   const cached = findCachedCandidate(agent.id, entry.id)
-  if (cached !== undefined) return cached
-  const exact = await resolveExact(ctx, agent, entry.id, signal)
-  if (exact !== null && exact !== undefined) return exact
+  const exact = cached ?? await resolveExact(ctx, agent, entry.id, signal)
+  if (exact !== null && exact !== undefined) {
+    const entryTitle = entry.label ?? entry.path
+    return entryTitle === undefined ? exact : { ...exact, label: entryTitle, displayTitle: entryTitle }
+  }
   const label = entry.label ?? entry.path ?? name
   return {
     sessionId: entry.id,
