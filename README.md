@@ -4,10 +4,6 @@ Lets an agent cite another session — including a subagent conversation — ins
 reply, rendered as the same session chip DSH uses for user-message `@` mentions and
 clickable to open the cited session.
 
-> The workspace directory is named `dsh-session-reference`; the package is named
-> `dsh-reply-session-references` to avoid confusion with the built-in
-> `@deepseek-ai/dsh-session-reference` service it consumes.
-
 The plugin never rewrites the session log and never replaces a built-in Chat slot. It
 adds one Host tool plus one small Client module:
 
